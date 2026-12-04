@@ -1,10 +1,12 @@
 -- ZEIN Supabase SQL Editor ready script
 -- Paste and run this whole file in Supabase Dashboard -> SQL Editor.
 -- It creates the `zein` schema and all tables/indexes/views.
+-- Safe to rerun: it resets ONLY the "zein" schema (not Supabase's public/auth tables).
 -- After running, point the app at Supabase (ZEIN_STORE=postgres + ZEIN_DATABASE_URL)
 -- and start it once to seed reference data and ingest the demo CSVs.
 
-create schema if not exists zein;
+drop schema if exists zein cascade;
+create schema zein;
 set search_path to zein;
 
 -- ZEIN PostgreSQL schema (Supabase-compatible)
