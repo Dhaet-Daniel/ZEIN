@@ -41,6 +41,14 @@ class Settings:
     )
     autoload_demo: bool = _env_bool("ZEIN_AUTOLOAD_DEMO", True)
 
+    # Persistence backend: "json" (default, zero-dependency local dev) or
+    # "postgres" (Supabase/PostgreSQL via ZEIN_DATABASE_URL).
+    store_backend: str = os.getenv("ZEIN_STORE", "json").strip().lower()
+    database_url: str | None = os.getenv("ZEIN_DATABASE_URL") or None
+    db_schema: str = os.getenv("ZEIN_DB_SCHEMA", "zein").strip() or "zein"
+    db_pool_min: int = int(os.getenv("ZEIN_DB_POOL_MIN", "1"))
+    db_pool_max: int = int(os.getenv("ZEIN_DB_POOL_MAX", "10"))
+
     cors_origins: list[str] = [
         origin.strip()
         for origin in os.getenv(

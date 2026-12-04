@@ -211,12 +211,44 @@ _store: Store | None = None
 def get_store() -> Store:
     global _store
     if _store is None:
-        _store = Store(settings.store_path)
+        if settings.store_backend == "postgres":
+            from app.postgres_store import PostgresStore
+
+            if not settings.database_url:
+                raise RuntimeError(
+                    "ZEIN_STORE=postgres requires ZEIN_DATABASE_URL to be set"
+                )
+            _store = PostgresStore(
+                settings.database_url,
+                schema=settings.db_schema,
+                pool_min=settings.db_pool_min,
+                pool_max=settings.db_pool_max,
+            )
+        elif settings.store_backend == "json":
+            _store = Store(settings.store_path)
+        else:
+            raise RuntimeError(
+                f"Unknown ZEIN_STORE={settings.store_backend!r}; use 'json' or 'postgres'"
+            )
     return _store
 
 
 def reset_store_for_tests(path: Path | None = None) -> Store:
     """Test helper: replace the process-wide store with a fresh instance."""
     global _store
-    _store = Store(path or settings.store_path)
+    if _store is not None:
+        close = getattr(_store, "close", None)
+        if callable(close):
+            close()
+    if settings.store_backend == "postgres":
+        from app.postgres_store import PostgresStore
+
+        _store = PostgresStore(
+            settings.database_url or "",
+            schema=settings.db_schema,
+            pool_min=settings.db_pool_min,
+            pool_max=settings.db_pool_max,
+        )
+    else:
+        _store = Store(path or settings.store_path)
     return _store
