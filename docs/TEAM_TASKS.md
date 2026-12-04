@@ -69,11 +69,11 @@ all developers own tests for their module.
 | D2-03 | JWT auth + RBAC dependency groups | `[x]` | — | 401/403 verified; deny by default |
 | D2-04 | Audit event helper + read endpoint | `[x]` | D2-03 | Append-only; admin/auditor only |
 | D2-05 | OpenAPI contract (FastAPI `/docs`) | `[x]` | all routers | Schemas and error format visible |
-| D2-06 | **PostgreSQL repository** implementing `Store` | `[ ]` | DB workstream schema | Contract tests pass against PG |
-| D2-07 | Migrations strategy (Alembic) | `[ ]` | D2-06 | Versioned migrations; rollback tested |
-| D2-08 | Transaction boundaries for ingestion/forecast batches | `[ ]` | D2-06 | No partial batches |
-| D2-09 | Index + constraint review per `DB_INTEGRATION.md` | `[ ]` | D2-06 | Natural-key uniqueness; query plans checked |
-| D2-10 | Object storage for raw files/model artefacts | `[ ]` | D1-02 | Reference stored, not blobs in DB |
+| D2-06 | **PostgreSQL repository** implementing `Store` | `[x]` | DB workstream schema | Implemented + verified: 35 tests pass with `ZEIN_STORE=postgres` against a real PostgreSQL instance |
+| D2-07 | Migrations strategy (Alembic) | `[~]` | D2-06 | Raw-SQL migration runner implemented; Alembic/rollback deferred |
+| D2-08 | Transaction boundaries for ingestion/forecast batches | `[~]` | D2-06 | `bulk_insert` is atomic; ingestion job/version wrapper still to add |
+| D2-09 | Index + constraint review per `DB_INTEGRATION.md` | `[~]` | D2-06 | Natural-key uniqueness + indexes implemented; query plans not yet reviewed |
+| D2-10 | Object storage for raw files/model artefacts | `[ ]` | D1-02 | Reference stored, not blobs in DB; Supabase Storage integration pending |
 | D2-11 | OIDC identity-provider integration | `[ ]` | — | Replace demo accounts; keep role/org claims |
 | D2-12 | CI pipeline + container images | `[~]` | — | Dockerfiles present; CI pipeline to be wired |
 | D2-13 | Rate limits, upload size limits, request-size guards | `[~]` | D1-02 | Configurable; tested |

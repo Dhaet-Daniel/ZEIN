@@ -33,7 +33,7 @@ registry and canonical reference data.
 | Repository/module structure | `[x]` | FastAPI modular monolith; React/Vite frontend |
 | React shell + routing | `[x]` | Auth-guarded layout, seven views |
 | FastAPI module structure | `[x]` | identity, governance, farmchain, marketpulse, ere, forecasting, dashboard |
-| PostgreSQL | `[ ]` | **Owned by the separate database workstream.** Repository contract provided in `docs/DB_INTEGRATION.md`; JSON store used as a runnable stand-in |
+| PostgreSQL | `[~]` | `PostgresStore` + `db/migrations/0001_init.sql` implemented for Supabase; JSON store remains the default. Live verification and production hardening pending (`docs/SUPABASE_SETUP.md`) |
 | Authentication + RBAC | `[x]` | JWT (HS256) + role checks on every protected route; demo accounts |
 | Audit baseline | `[x]` | Append-only audit events; admin/auditor read endpoint |
 | Automated build/test | `[x]` | 32 backend tests; frontend `tsc` + Vite production build |
@@ -166,4 +166,4 @@ Exit gate: dashboard workflows pass product-owner review (human review pending).
 - National Food Security Index composite score.
 - District downscaling beyond source coverage.
 - Autonomous recommendations or operational directives.
-- Production-grade PostgreSQL implementation (separate workstream).
+- Production-grade PostgreSQL hardening (least-privilege roles/RLS, backup/restore, query-plan review).

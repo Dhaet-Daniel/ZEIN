@@ -157,7 +157,9 @@ ZEIN/
 ├─ backend/                 FastAPI modular monolith
 │  ├─ app/
 │  │  ├─ main.py            app wiring + startup demo bootstrap
-│  │  ├─ store.py           repository abstraction + JSON implementation (DB stand-in)
+│  │  ├─ store.py           repository contract + JSON implementation + backend switch
+│  │  ├─ postgres_store.py  PostgreSQL/Supabase implementation of the same contract
+│  │  ├─ postgres_schema.py migration runner helper
 │  │  ├─ security.py        JWT auth + RBAC
 │  │  ├─ seed.py            reference data, users, sources, ERE catalogue, models
 │  │  ├─ demo.py            idempotent demo ingestion + forecast bootstrap
@@ -175,10 +177,17 @@ ZEIN/
 ├─ datasets/
 │  ├─ generate_samples.py   deterministic synthetic data generator
 │  └─ sample/               five demo CSVs
+├─ db/
+│  └─ migrations/
+│     └─ 0001_init.sql      PostgreSQL/Supabase schema, indexes and views
+├─ scripts/
+│  ├─ dev.ps1               start API + dashboard
+│  └─ init_postgres.py      apply the schema to Supabase/PostgreSQL
 ├─ docs/
 │  ├─ BUILD_PLAN.md         phase plan vs architecture exit gates
 │  ├─ TEAM_TASKS.md         task breakdown for 5 developers
-│  ├─ DB_INTEGRATION.md     database workstream contract (PostgreSQL to be added later)
+│  ├─ DB_INTEGRATION.md     repository contract, mapping and acceptance tests
+│  ├─ SUPABASE_SETUP.md     step-by-step PostgreSQL/Supabase setup and hardening
 │  └─ DEMO_SCRIPT.md        5-minute competition walkthrough
 ├─ docker-compose.yml
 └─ README.md
@@ -186,23 +195,36 @@ ZEIN/
 
 ---
 
-## Database ownership (important)
+## Persistence: JSON or PostgreSQL/Supabase
 
-The **physical PostgreSQL schema and its implementation are owned by a separate database
-workstream** and will be integrated later. This repository does **not** claim to implement
-PostgreSQL.
+All services depend only on the `Store` repository contract in `backend/app/store.py`. Two
+implementations are provided and selected with `ZEIN_STORE`:
 
-To keep the MVP runnable and the domain logic database-agnostic:
+- **`json` (default)** — persists to `backend/data/store.json`; zero external dependencies, used
+  for local development and the test suite.
+- **`postgres`** — `backend/app/postgres_store.py`, a PostgreSQL/Supabase implementation of the
+  same method surface. Selected when `ZEIN_STORE=postgres` and `ZEIN_DATABASE_URL` is set.
 
-- All services depend on the `Store` repository contract in `backend/app/store.py`.
-- A JSON-backed implementation persists to `backend/data/store.json` for local/demo use.
-- A PostgreSQL implementation can be dropped in by implementing the same method surface and
-  returning it from `get_store()`.
-- The canonical observation fields follow architecture §4.3 and the entity catalogue follows §8.2.
+The schema lives in `db/migrations/0001_init.sql` (25 tables, constraints/indexes, typed views)
+and is applied with `scripts/init_postgres.py`. See **`docs/SUPABASE_SETUP.md`** for the full
+walkthrough and **`docs/DB_INTEGRATION.md`** for the mapping, natural keys and acceptance tests.
 
-See **`docs/DB_INTEGRATION.md`** for the exact table mapping, field contract, constraints, indexes,
-natural keys and acceptance tests the database workstream can implement against. **No database
-schema was invented outside that document.**
+Each table stores the canonical record in `data jsonb` (so the API contract is preserved exactly)
+plus typed generated columns and views for SQL querying. The docx's domain observation tables
+(`weather_observations`, `agriculture_observations`, `market_observations`) are exposed as views
+over the single canonical `observations` table the code actually uses.
+
+### Quick start against Supabase
+
+```powershell
+$env:ZEIN_DATABASE_URL = "postgresql://.../postgres?sslmode=require"
+backend\.venv\Scripts\python.exe scripts\init_postgres.py --reset
+
+$env:ZEIN_STORE = "postgres"
+$env:ZEIN_DB_SCHEMA = "zein"
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```
 
 ---
 
@@ -239,9 +261,9 @@ docker compose up --build
 - API: <http://localhost:8000>
 - Dashboard: <http://localhost:4173>
 
-The database service is intentionally **not** included: PostgreSQL integration belongs to the
-database workstream. The backend uses the JSON store inside the container volume until that
-integration lands.
+The database service is intentionally **not** containerised: use Supabase (or point
+`ZEIN_DATABASE_URL` at any PostgreSQL instance). With no `ZEIN_STORE` set, the backend uses the
+JSON store inside the container volume.
 
 ---
 
@@ -249,6 +271,10 @@ integration lands.
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `ZEIN_STORE` | `json` | Persistence backend: `json` or `postgres` |
+| `ZEIN_DATABASE_URL` | — | PostgreSQL/Supabase DSN (required when `ZEIN_STORE=postgres`) |
+| `ZEIN_DB_SCHEMA` | `zein` | Schema holding the ZEIN tables |
+| `ZEIN_DB_POOL_MIN` / `ZEIN_DB_POOL_MAX` | `1` / `10` | Connection pool bounds |
 | `ZEIN_DATA_DIR` | `backend/data` | JSON store and raw batch directory |
 | `ZEIN_AUTOLOAD_DEMO` | `true` | Ingest demo datasets and create forecasts on first start |
 | `ZEIN_DEMO_DATASETS_DIR` | `datasets/sample` | Location of demo CSVs |
@@ -289,4 +315,4 @@ The frontend surfaces `message` to users and keeps `code`/`details` for diagnost
 - No autonomous government decisions, stock movements or price-setting.
 - No unvalidated National Food Security Index (component signals only).
 - No district downscaling beyond source-supported resolution.
-- No PostgreSQL schema implementation in this repository (database workstream owns it).
+- No production database hardening yet (RLS/roles, backup/restore, query-plan review).

@@ -1,10 +1,10 @@
-# Database Integration Contract (PostgreSQL — external workstream)
+# Database Integration Contract (PostgreSQL / Supabase)
 
-> **Ownership.** The physical PostgreSQL schema, migrations, hosting and backup/restore are owned by
-> the **separate database workstream**. This repository deliberately does **not** implement
-> PostgreSQL. It ships a JSON-backed repository so the MVP is runnable and so the database
-> workstream has a precise, tested contract to implement against. Nothing here changes the approved
-> MVP scope.
+> **Status.** The repository now ships a PostgreSQL implementation of this contract:
+> `backend/app/postgres_store.py` plus `db/migrations/0001_init.sql`. It is selected with
+> `ZEIN_STORE=postgres` and `ZEIN_DATABASE_URL`. The JSON-backed repository remains the default for
+> local development and tests. See `docs/SUPABASE_SETUP.md` for the operational walkthrough.
+> Nothing here changes the approved MVP scope.
 
 ---
 
@@ -31,9 +31,17 @@ random suffix); a PostgreSQL implementation may keep these as `text`/`varchar` p
 store a `uuid` and map it in the repository. **Do not change the exposed field names** — the API,
 analytics and dashboard depend on them.
 
-To integrate: implement the same method surface against PostgreSQL (recommended class
-`PostgresStore`) and return it from `get_store()`. Keep the JSON store for local development and
-tests.
+Integration is already wired: `get_store()` returns `PostgresStore` when `ZEIN_STORE=postgres`,
+otherwise the JSON store. The JSON store stays the default for local development and tests.
+
+**Physical storage pattern.** Each application table has `id text primary key`, a
+`data jsonb not null` column holding the canonical record (exactly the dict services pass in), and
+typed **generated columns** for the fields used in filters, indexes and constraints. Typed views
+(`v_observations`, `weather_observations`, `agriculture_observations`, `market_observations`,
+`v_ingestion_jobs`, `v_forecast_runs`) provide the relational read surface. This preserves the API
+contract byte-for-byte while giving SQL proper typed projections and indexes. `find`/`count` use
+JSONB containment (`data @> filters`), so arbitrary equality filters keep working without schema
+changes.
 
 Known MVP limitation: analytics currently call `store.all("observations")` and aggregate in pandas.
 At demo volume (≈8.4k rows) this is fine. For larger datasets, add server-side aggregate methods in
@@ -237,13 +245,16 @@ Before swapping the repository, reproduce the MVP dataset and verify:
 | RBAC regression | 401 without token; 403 for analyst forecast write; auditor audit access |
 | API contract tests | `pytest -q` passes unchanged (32 tests) |
 
-Recommended integration test: run the existing test suite twice — once with `JsonStore`, once with
-`PostgresStore` — behind the same `get_store()` switch. The suite must pass identically.
+Integration test: `backend/tests/test_postgres_store.py` applies the migration to a throwaway
+schema and exercises the contract. It is skipped unless `ZEIN_TEST_DATABASE_URL` is set. See
+`docs/SUPABASE_SETUP.md` §6. For full parity, also run the API suite with `ZEIN_STORE=postgres`
+against a clean schema and confirm it passes identically.
 
 ## 11. Explicit non-goals in this repository
 
-- No PostgreSQL schema or migration files are authored here.
 - No data-sharing-agreement tables are modelled yet.
 - No scenario tables (scenarios are out of the MVP delivery).
 - No partitioning/streaming/graph database.
 - No change to the five-component scope.
+- No production DB hardening yet: app-role least privilege, RLS policies, backup/restore, and
+  query-plan review remain operational tasks (see `docs/SUPABASE_SETUP.md` §7).
