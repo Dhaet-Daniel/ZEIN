@@ -49,6 +49,120 @@ def load_demo_datasets(store, actor: str = DEMO_ACTOR) -> list[dict[str, Any]]:
     return results
 
 
+def demo_dataset_ids(store) -> set[str]:
+    """Datasets that belong to the isolated demonstration scope.
+
+    A dataset is demo data only if it is the seeded synthetic sample (it has a
+    ``sample_file`` and ``is_synthetic``). User-registered datasets are never
+    included, even if they are synthetic.
+    """
+    return {
+        dataset["id"]
+        for dataset in store.all("datasets")
+        if dataset.get("is_synthetic") and dataset.get("sample_file")
+    }
+
+
+def reset_demo(store, actor: str) -> dict[str, Any]:
+    """Clear and rebuild only the isolated demonstration data.
+
+    Never deletes users, organisations, reference data, non-demo datasets,
+    observations from non-demo datasets, or audit history.
+    """
+    started = utc_now()
+    demo_ids = demo_dataset_ids(store)
+    if not demo_ids:
+        raise RuntimeError("No isolated demo datasets found; refusing to reset")
+
+    obs_ids = [
+        obs["id"]
+        for obs in store.all("observations")
+        if obs.get("dataset_id") in demo_ids
+    ]
+    store.delete_many("observations", obs_ids)
+
+    cleared_batches = 0
+    for table in ("dataset_versions", "ingestion_jobs", "quality_issues"):
+        ids = [
+            record["id"]
+            for record in store.all(table)
+            if record.get("dataset_id") in demo_ids
+        ]
+        cleared_batches += store.delete_many(table, ids)
+
+    demo_run_ids = {
+        run["id"]
+        for run in store.all("forecast_runs")
+        if run.get("created_by") == DEMO_ACTOR
+    }
+    for table in ("forecast_values", "model_evaluations"):
+        ids = [
+            record["id"]
+            for record in store.all(table)
+            if record.get("forecast_run_id") in demo_run_ids
+        ]
+        store.delete_many(table, ids)
+    store.delete_many("forecast_runs", demo_run_ids)
+
+    # Derived demo outputs have stable demo ids; only those patterns are cleared.
+    store.delete_many(
+        "impact_evaluations",
+        [
+            record["id"]
+            for record in store.all("impact_evaluations")
+            if str(record.get("id", "")).startswith("CHAIN-")
+        ],
+    )
+    store.delete_many(
+        "recommendations",
+        [
+            record["id"]
+            for record in store.all("recommendations")
+            if str(record.get("id", "")).startswith("REC-DIST-")
+        ],
+    )
+
+    for dataset_id in demo_ids:
+        store.update(
+            "datasets",
+            dataset_id,
+            {
+                "status": "registered",
+                "last_ingested_at": None,
+                "last_ingestion_job_id": None,
+            },
+        )
+
+    rebuilt = ensure_demo(store, force_ingest=True, run_forecasts=True)
+    summary = {
+        "ok": True,
+        "started_at": started,
+        "completed_at": utc_now(),
+        "demo_dataset_ids": sorted(demo_ids),
+        "cleared": {
+            "observations": len(obs_ids),
+            "batches": cleared_batches,
+            "forecast_runs": len(demo_run_ids),
+        },
+        "reloaded": rebuilt.get("totals"),
+        "ingested": rebuilt.get("ingested"),
+        "forecasts": rebuilt.get("forecasts"),
+    }
+    store.audit(
+        actor,
+        "demo.reset",
+        "platform",
+        None,
+        "success",
+        {
+            "demo_dataset_ids": summary["demo_dataset_ids"],
+            "cleared": summary["cleared"],
+            "reloaded": summary["reloaded"],
+        },
+    )
+    return summary
+
+
 def ensure_demo(
     store, force_ingest: bool = False, run_forecasts: bool = True
 ) -> dict[str, Any]:

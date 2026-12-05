@@ -143,6 +143,138 @@ AUDIT_READ = ("admin", "auditor")
 DASHBOARD_READ = ("admin", "analyst", "decision_maker", "model_analyst", "auditor")
 
 
+def _org_code(user: dict | None) -> str | None:
+    if not user:
+        return None
+    org = user.get("organization_code")
+    return str(org) if org else None
+
+
+def can_access_dataset(
+    user: dict | None, dataset: dict | None, action: str = "read"
+) -> bool:
+    """Server-side dataset scope check.
+
+    Access defaults to denied. Platform admin role does NOT bypass
+    institution-owned restricted source data. Reads may be allowed through an
+    explicit sharing grant; writes/submissions require organisation ownership.
+    """
+    if not user or not dataset:
+        return False
+    role = user.get("role")
+    org = _org_code(user)
+    owner = dataset.get("owner_organization")
+    access_level = (
+        dataset.get("access_level")
+        or ("public" if dataset.get("classification") == "public" else "restricted")
+    ).lower()
+    shared_with = {str(v) for v in (dataset.get("shared_with_orgs") or []) if v}
+
+    if action in {"read", "export", "derived"}:
+        if owner and org == owner:
+            return True
+        if access_level == "public":
+            return True
+        if access_level == "shared" and org in shared_with:
+            return True
+        return False
+    if action in {"write", "submit", "manage"}:
+        # Writes require ownership, or an explicit sharing grant for a shared
+        # (non-restricted) dataset. Restricted datasets never grant admin bypass.
+        allowed = bool(owner and org == owner) or (
+            access_level == "shared" and org in shared_with
+        )
+        if not allowed:
+            return False
+        if action == "submit":
+            return role in {"admin", "steward", "contributor"}
+        return role in {"admin", "steward"}
+    return False
+
+
+def require_dataset_access(action: str = "read"):
+    def dependency(
+        dataset_id: str,
+        store: Store = Depends(get_store),
+        user: dict = Depends(get_current_user),
+    ) -> dict:
+        dataset = store.get("datasets", dataset_id)
+        if not dataset:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+            )
+        if not can_access_dataset(user, dataset, action=action):
+            store.audit(
+                user.get("email", "unknown"),
+                f"dataset.{action}.denied",
+                "dataset",
+                dataset_id,
+                "denied",
+                {
+                    "user_org": _org_code(user),
+                    "dataset_owner": dataset.get("owner_organization"),
+                    "role": user.get("role"),
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "code": "DATASET_ACCESS_DENIED",
+                    "message": "You do not have access to this dataset",
+                },
+            )
+        return dataset
+
+    return dependency
+
+
+def accessible_datasets(store: Store, user: dict, action: str = "read") -> list[dict]:
+    return [
+        d for d in store.all("datasets") if can_access_dataset(user, d, action=action)
+    ]
+
+
+def accessible_dataset_ids(store: Store, user: dict, action: str = "read") -> set[str]:
+    return {d["id"] for d in accessible_datasets(store, user, action=action)}
+
+
+def filter_records_by_dataset(
+    records: list[dict], allowed_ids: set[str], dataset_field: str = "dataset_id"
+) -> list[dict]:
+    return [r for r in records if r.get(dataset_field) in allowed_ids]
+
+
+def assert_dataset_access(
+    store: Store, user: dict, dataset_id: str | None, action: str = "read"
+) -> dict:
+    dataset = store.get("datasets", dataset_id) if dataset_id else None
+    if not dataset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+        )
+    if not can_access_dataset(user, dataset, action=action):
+        store.audit(
+            user.get("email", "unknown"),
+            f"dataset.{action}.denied",
+            "dataset",
+            dataset_id,
+            "denied",
+            {
+                "user_org": _org_code(user),
+                "dataset_owner": dataset.get("owner_organization"),
+                "role": user.get("role"),
+            },
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "DATASET_ACCESS_DENIED",
+                "message": "You do not have access to this dataset",
+            },
+        )
+    return dataset
+
+
 def role_label(role: str) -> str:
     return ROLES.get(role, role)
 

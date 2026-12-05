@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.demo import ensure_demo
 from app.errors import register_error_handlers
+from app.seed import ensure_access_metadata
 from app.modules.dashboard.routes import router as dashboard_router
 from app.modules.ere.routes import router as ere_router
 from app.modules.farmchain.routes import router as farmchain_router
@@ -58,6 +59,7 @@ app.include_router(dashboard_router, prefix=API)
 def startup() -> None:
     store = get_store()
     seed_if_empty(store)
+    ensure_access_metadata(store)
     if settings.autoload_demo:
         try:
             ensure_demo(store)

@@ -187,8 +187,11 @@ create table if not exists observations (
   value numeric generated always as ((data->>'value')::numeric) stored
 );
 
--- Natural key used by the ingestion service to suppress duplicates.
+-- Natural key used by the ingestion service to suppress duplicates. It is
+-- dataset-scoped so two institutions can report the same indicator/place/period
+-- without one suppressing the other.
 create unique index if not exists ux_observation_natural_key on observations (
+  coalesce(dataset_id, ''),
   indicator_code,
   coalesce(geography_id, ''),
   coalesce(commodity_id, ''),

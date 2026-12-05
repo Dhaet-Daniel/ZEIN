@@ -6,14 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.modules.ere import service
 from app.security import READ_INTEL, require_roles
-from app.store import Store, get_store
+from app.scoping import get_scoped_store
 
 router = APIRouter(prefix="/ere", tags=["economic-relationships"])
 
 
 @router.get("/relationships")
 def relationships(
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.list_relationships(store)
@@ -22,7 +22,7 @@ def relationships(
 @router.get("/relationships/{relationship_id}")
 def relationship(
     relationship_id: str,
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     result = service.get_relationship(store, relationship_id)
@@ -34,7 +34,7 @@ def relationship(
 @router.get("/impacts")
 def impacts(
     commodity_id: str = Query("MAIZE"),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.impacts(store, commodity_id=commodity_id)
@@ -42,7 +42,7 @@ def impacts(
 
 @router.get("/evaluations")
 def evaluations(
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.recent_impacts(store)

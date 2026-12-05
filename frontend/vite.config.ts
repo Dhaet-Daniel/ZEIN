@@ -5,7 +5,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    host: true,
+    // Localhost-only by default; avoids exposing the dev server (and its
+    // known dev-only advisories) to the local network.
+    host: "127.0.0.1",
   },
   preview: {
     port: 4173,

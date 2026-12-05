@@ -180,6 +180,21 @@ class Store:
                 return True
         return False
 
+    def delete_many(self, table: str, record_ids: Iterable[str]) -> int:
+        """Delete several records in a single persistence write."""
+        ids = list(dict.fromkeys(record_ids))
+        if not ids:
+            return 0
+        with self._lock:
+            deleted = 0
+            for record_id in ids:
+                if record_id in self._data[table]:
+                    del self._data[table][record_id]
+                    deleted += 1
+            if deleted:
+                self._save()
+        return deleted
+
     # -- convenience ------------------------------------------------------
     def audit(
         self,

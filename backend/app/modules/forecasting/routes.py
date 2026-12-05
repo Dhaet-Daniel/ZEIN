@@ -7,14 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.modules.forecasting import service
 from app.schemas import ForecastJobRequest
 from app.security import MODEL_WRITE, READ_INTEL, require_roles
-from app.store import Store, get_store
+from app.scoping import get_scoped_store
 
 router = APIRouter(tags=["forecasting"])
 
 
 @router.get("/forecast/models")
 def models(
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.get_models(store)
@@ -23,7 +23,7 @@ def models(
 @router.post("/forecast-jobs", status_code=201)
 def create_forecast_job(
     payload: ForecastJobRequest,
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     user: dict = Depends(require_roles(*MODEL_WRITE)),
 ) -> dict:
     try:
@@ -44,7 +44,7 @@ def create_forecast_job(
 @router.get("/forecast-jobs/{job_id}")
 def get_forecast_job(
     job_id: str,
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     run = service.get_run(store, job_id)
@@ -58,7 +58,7 @@ def list_forecasts(
     domain: str | None = Query(None),
     commodity_id: str | None = Query(None),
     target: str | None = Query(None),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.list_runs(
@@ -69,7 +69,7 @@ def list_forecasts(
 @router.get("/forecasts/{run_id}")
 def get_forecast(
     run_id: str,
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     run = service.get_run(store, run_id)
@@ -81,7 +81,7 @@ def get_forecast(
 @router.get("/forecasts/{run_id}/evaluation")
 def get_forecast_evaluation(
     run_id: str,
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     run = service.get_run(store, run_id)
