@@ -1,4 +1,4 @@
-"""Stage 2 executable access-control audit for every API endpoint."""
+﻿"""Stage 2 executable access-control audit for every API endpoint."""
 
 from __future__ import annotations
 
@@ -570,4 +570,132 @@ def test_cross_organisation_lineage_and_derived_outputs_are_denied(client):
     assert own_forecast.status_code == 200, own_forecast.text
     own_evaluations = client.get(f"{API}/ere/evaluations", headers=analyst_a)
     assert own_evaluations.status_code == 200, own_evaluations.text
-    assert impact_id in {item["id"] for item in own_evaluations.json()["evaluations"]}
+    assert impact_id in {
+        item["id"] for item in own_evaluations.json()["evaluations"]
+    }
+
+
+def _make_supply_demand_observations(store, dataset: dict, *, deficit: bool) -> None:
+    # Two districts in the same dataset: one surplus, one deficit. Same geography
+    # pair/commodity is reused across organisations to exercise ID isolation.
+    geos = [
+        ("ZM-LUSAKA-LUSAKA", "Lusaka"),
+        ("ZM-LUSAKA-CHONGWE", "Chongwe"),
+    ]
+    for month in range(1, 13):
+        period = f"2025-{month:02d}"
+        for geo_id, geo_name in geos:
+            is_deficit_geo = geo_id == "ZM-LUSAKA-LUSAKA"
+            production = 50.0 if is_deficit_geo else 300.0
+            demand = 200.0 if is_deficit_geo else 100.0
+            # flip magnitudes for the second org only by caller choice? No - caller
+            # passes deficit flag to make the same target district deficit in both.
+            if not deficit:
+                production, demand = demand, production
+            for indicator_code, value, unit in (
+                ("PRODUCTION_TONNES", production, "TONNE"),
+                ("DEMAND_TONNES", demand, "TONNE"),
+            ):
+                store.insert(
+                    "observations",
+                    {
+                        "id": f"obs_{uuid.uuid4().hex[:12]}",
+                        "indicator_code": indicator_code,
+                        "indicator_name": indicator_code,
+                        "domain": "farmchain",
+                        "geography_id": geo_id,
+                        "geography_name": geo_name,
+                        "province_code": "ZM-LUSAKA",
+                        "commodity_id": "MAIZE",
+                        "commodity_name": "Maize",
+                        "market_id": None,
+                        "observation_period": period,
+                        "observed_from": f"{period}-01",
+                        "observed_to": f"{period}-28",
+                        "value": value,
+                        "unit_code": unit,
+                        "status_type": "actual",
+                        "quality_status": "accepted",
+                        "source_id": dataset["source_id"],
+                        "dataset_id": dataset["id"],
+                        "dataset_version_id": "dver_audit_scope",
+                        "ingestion_job_id": "job_audit_scope",
+                        "access_classification": "internal",
+                        "attributes": {},
+                        "lineage": {"source_row": {}, "transformations": []},
+                        "created_at": "2026-12-04T00:00:00Z",
+                        "ingested_at": "2026-12-04T00:00:00Z",
+                    },
+                )
+
+
+def test_same_commodity_geography_outputs_are_isolated_per_org(client):
+    store = get_store()
+    suffix = uuid.uuid4().hex[:6].upper()
+    org_a = f"ORG-SCOPE-A-{suffix}"
+    org_b = f"ORG-SCOPE-B-{suffix}"
+    _make_org(store, org_a, f"Scope org A {suffix}")
+    _make_org(store, org_b, f"Scope org B {suffix}")
+
+    analyst_a_email, analyst_a_password = _make_user(store, org_a, "analyst")
+    analyst_b_email, analyst_b_password = _make_user(store, org_b, "analyst")
+    source_a = _make_source(store, org_a)
+    source_b = _make_source(store, org_b)
+    dataset_a = _make_dataset(store, source_a, "Scope dataset A")
+    dataset_b = _make_dataset(store, source_b, "Scope dataset B")
+    _make_supply_demand_observations(store, dataset_a, deficit=True)
+    _make_supply_demand_observations(store, dataset_b, deficit=True)
+
+    analyst_a = login(client, analyst_a_email, analyst_a_password)
+    analyst_b = login(client, analyst_b_email, analyst_b_password)
+    admin = login(client, "admin@zein.gov.zm", "Admin123!")
+
+    rec_a = client.get(
+        f"{API}/farmchain/recommendations?commodity_id=MAIZE", headers=analyst_a
+    )
+    rec_b = client.get(
+        f"{API}/farmchain/recommendations?commodity_id=MAIZE", headers=analyst_b
+    )
+    assert rec_a.status_code == 200, rec_a.text
+    assert rec_b.status_code == 200, rec_b.text
+    ids_a = {item["id"] for item in rec_a.json()["options"]}
+    ids_b = {item["id"] for item in rec_b.json()["options"]}
+    assert ids_a, "org A should generate a recommendation"
+    assert ids_b, "org B should generate a recommendation"
+    assert ids_a.isdisjoint(ids_b), "derived IDs must not collide across org scopes"
+
+    impact_a = client.get(f"{API}/ere/impacts?commodity_id=MAIZE", headers=analyst_a)
+    impact_b = client.get(f"{API}/ere/impacts?commodity_id=MAIZE", headers=analyst_b)
+    assert impact_a.status_code == 200, impact_a.text
+    assert impact_b.status_code == 200, impact_b.text
+    impact_id_a = impact_a.json()["chain_id"]
+    impact_id_b = impact_b.json()["chain_id"]
+    assert impact_id_a != impact_id_b
+
+    # Each org sees only its own derived records.
+    eval_a = client.get(f"{API}/ere/evaluations", headers=analyst_a).json()["evaluations"]
+    eval_b = client.get(f"{API}/ere/evaluations", headers=analyst_b).json()["evaluations"]
+    eval_a_ids = {item["id"] for item in eval_a}
+    eval_b_ids = {item["id"] for item in eval_b}
+    assert impact_id_a in eval_a_ids
+    assert impact_id_b not in eval_a_ids
+    assert impact_id_b in eval_b_ids
+    assert impact_id_a not in eval_b_ids
+
+    recs_after_a = client.get(
+        f"{API}/farmchain/recommendations?commodity_id=MAIZE", headers=analyst_a
+    ).json()["options"]
+    recs_after_b = client.get(
+        f"{API}/farmchain/recommendations?commodity_id=MAIZE", headers=analyst_b
+    ).json()["options"]
+    assert {item["id"] for item in recs_after_a} == ids_a
+    assert {item["id"] for item in recs_after_b} == ids_b
+    assert all(item["dataset_ids"] == [dataset_a["id"]] for item in recs_after_a)
+    assert all(item["dataset_ids"] == [dataset_b["id"]] for item in recs_after_b)
+
+    admin_evals = client.get(f"{API}/ere/evaluations", headers=admin).json()[
+        "evaluations"
+    ]
+    admin_ids = {item["id"] for item in admin_evals}
+    assert impact_id_a not in admin_ids
+    assert impact_id_b not in admin_ids

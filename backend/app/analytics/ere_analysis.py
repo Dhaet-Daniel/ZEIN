@@ -219,7 +219,9 @@ def evaluate_relationship(store, relationship: dict) -> dict[str, Any]:
     }
 
 
-def evaluate_chain(store, commodity_id: str = "MAIZE") -> dict[str, Any]:
+def evaluate_chain(
+    store, commodity_id: str = "MAIZE", *, scope_key: str | None = None
+) -> dict[str, Any]:
     definitions = {rel["id"]: rel for rel in store.all("relationship_definitions")}
     chain_ids = ["REL-FC-01", "REL-FC-02", "REL-MP-01"]
     links = []
@@ -251,7 +253,8 @@ def evaluate_chain(store, commodity_id: str = "MAIZE") -> dict[str, Any]:
         )
 
     return {
-        "chain_id": f"CHAIN-RAIN-PROD-AVAIL-PRICE-{commodity_id}",
+        "chain_id": "CHAIN-RAIN-PROD-AVAIL-PRICE-"
+        + f"{commodity_id}-{scope_key or 'no-scope'}",
         "commodity_id": commodity_id,
         "links": links,
         "hypothesis_links_not_evaluated": [

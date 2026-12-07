@@ -8,6 +8,7 @@ demonstrating the Phase 1 workflow.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Iterable
 
 from app.config import settings
@@ -72,6 +73,13 @@ def observation_dataset_ids(store) -> set[str]:
     }
 
 
+def dataset_scope_key(dataset_ids: Iterable[str] | None) -> str:
+    normalized = sorted(
+        {str(dataset_id) for dataset_id in (dataset_ids or []) if dataset_id}
+    )
+    return hashlib.sha256("|".join(normalized).encode("utf-8")).hexdigest()[:16]
+
+
 def scoped_output_metadata(
     store, dataset_ids: Iterable[str] | None = None
 ) -> dict[str, Any]:
@@ -91,6 +99,7 @@ def scoped_output_metadata(
     }
     return {
         "dataset_ids": sorted(contributing),
+        "scope_key": dataset_scope_key(contributing),
         "demo_scope": bool(contributing and demo_ids and contributing <= demo_ids),
     }
 

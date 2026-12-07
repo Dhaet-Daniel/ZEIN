@@ -426,7 +426,8 @@ def recommendations(
         if not allocations:
             continue
         record = {
-            "id": f"REC-DIST-{commodity_id}-{deficit['geography_id']}",
+            "id": "REC-DIST-"
+            + f"{commodity_id}-{deficit['geography_id']}-{scope_metadata['scope_key']}",
             "type": "distribution_option",
             "title": f"Consider reallocating {commodity_id.title()} to {deficit['geography_name']}",
             "domain": "farmchain",

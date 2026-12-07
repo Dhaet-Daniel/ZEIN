@@ -48,7 +48,10 @@ def relationships_by_code(store) -> dict[str, dict]:
 
 
 def impacts(store, commodity_id: str = "MAIZE") -> dict[str, Any]:
-    chain = evaluate_chain(store, commodity_id=commodity_id)
+    scope_metadata = scoped_output_metadata(store)
+    chain = evaluate_chain(
+        store, commodity_id=commodity_id, scope_key=scope_metadata["scope_key"]
+    )
     record = {
         "id": chain["chain_id"],
         "commodity_id": commodity_id,
@@ -65,7 +68,7 @@ def impacts(store, commodity_id: str = "MAIZE") -> dict[str, Any]:
         ],
         "causation_claim": False,
         "narrative": chain["narrative"],
-        **scoped_output_metadata(store),
+        **scope_metadata,
     }
     store.upsert("impact_evaluations", record)
     return chain
