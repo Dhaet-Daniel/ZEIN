@@ -246,8 +246,8 @@ export function DataIntegrationPage() {
           ) : (
             <>
               <p className="mt-1 text-xs text-brand-700">
-                {(demoResult.reloaded ?? demoResult.totals)?.observations} curated observations ?{" "}
-                {(demoResult.reloaded ?? demoResult.totals)?.ingestion_jobs} ingestion jobs ?{" "}
+                {(demoResult.reloaded ?? demoResult.totals)?.observations} curated observations ·{" "}
+                {(demoResult.reloaded ?? demoResult.totals)?.ingestion_jobs} ingestion jobs ·{" "}
                 {(demoResult.reloaded ?? demoResult.totals)?.forecast_runs} forecast runs.
                 {demoResult.demo_dataset_ids
                   ? ` Reset cleared ${demoResult.cleared?.observations ?? 0} demo rows and rebuilt isolated demo data only.`
