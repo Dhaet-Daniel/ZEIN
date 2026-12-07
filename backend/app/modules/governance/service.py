@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -229,8 +230,11 @@ def _observation(
 
 
 def _natural_key(obs: dict) -> str:
+    # Dataset-scoped so two institutions reporting the same indicator/place/period
+    # remain distinct observations rather than one silently suppressing the other.
     return "|".join(
         [
+            obs.get("dataset_id") or "",
             obs["indicator_code"],
             obs.get("geography_id") or "",
             obs.get("commodity_id") or "",
@@ -858,6 +862,7 @@ def ingest_csv(
     if not source:
         raise IngestionError(f"Dataset '{dataset_id}' references an unknown source")
 
+    started_perf = time.perf_counter()
     now = utc_now()
     job_id = new_id("job")
     version_id = new_id("dver")
@@ -935,6 +940,7 @@ def ingest_csv(
         frame = _read_csv(content)
     except IngestionError as exc:
         return fail("FILE_UNREADABLE", str(exc))
+    after_read = time.perf_counter()
 
     if frame.empty:
         return fail("EMPTY_FILE", "The uploaded file contains no data rows")
@@ -1049,6 +1055,7 @@ def ingest_csv(
         observations_accepted += len(new_observations)
         accepted.extend(new_observations)
 
+    after_map = time.perf_counter()
     store.bulk_insert("observations", accepted)
     store.bulk_insert("quality_issues", issues)
 
@@ -1086,6 +1093,12 @@ def ingest_csv(
             "error_summary": None
             if error_count == 0
             else f"{rows_rejected} row(s) quarantined",
+            "timings": {
+                "read_seconds": round(after_read - started_perf, 4),
+                "validate_map_seconds": round(after_map - after_read, 4),
+                "commit_seconds": round(time.perf_counter() - after_map, 4),
+                "total_seconds": round(time.perf_counter() - started_perf, 4),
+            },
         },
     )
     store.update(
@@ -1166,6 +1179,8 @@ def register_dataset(store, actor: str, payload: dict) -> dict:
         "schema_type": payload["schema_type"],
         "indicator_codes": payload.get("indicator_codes", []),
         "classification": payload.get("classification", "internal"),
+        "access_level": "restricted",
+        "shared_with_orgs": [],
         "refresh_cadence": payload.get("refresh_cadence", "monthly"),
         "cadence_days": payload.get("cadence_days", 30),
         "status": "registered",
