@@ -178,7 +178,9 @@ create table if not exists observations (
 
 -- Natural key used by the ingestion service to suppress duplicates. It is
 -- dataset-scoped so two institutions can report the same indicator/place/period
--- without one suppressing the other.
+-- without one suppressing the other. Existing databases must apply
+-- 0002_observation_natural_key.sql because IF NOT EXISTS does not replace an
+-- index whose definition has changed.
 create unique index if not exists ux_observation_natural_key on observations (
   coalesce(dataset_id, ''),
   indicator_code,

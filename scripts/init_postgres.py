@@ -21,14 +21,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.postgres_schema import DEFAULT_SQL, apply_migrations  # noqa: E402
+from app.postgres_schema import apply_migrations  # noqa: E402
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply the ZEIN PostgreSQL schema")
     parser.add_argument("--dsn", default=os.getenv("ZEIN_DATABASE_URL"))
     parser.add_argument("--schema", default=os.getenv("ZEIN_DB_SCHEMA", "zein"))
-    parser.add_argument("--sql", default=str(DEFAULT_SQL))
+    parser.add_argument(
+        "--sql",
+        default=None,
+        help="Apply only this SQL file instead of the ordered migration chain",
+    )
     parser.add_argument(
         "--reset",
         action="store_true",

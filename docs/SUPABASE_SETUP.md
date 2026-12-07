@@ -59,7 +59,14 @@ backend\.venv\Scripts\python.exe scripts\init_postgres.py --reset
 ```
 
 `--reset` drops and recreates the `zein` schema. Omit it after the first run.
-The script prints the 25 base tables it created.
+The runner applies `db/migrations/NNNN_*.sql` in order; `0002_observation_natural_key.sql`
+safely rebuilds the observation unique index so existing databases gain the
+dataset-scoped natural key without deleting observations. The script prints the
+25 base tables it created.
+
+Do not run `0001_init_supabase.sql` against a populated schema: it intentionally
+drops and recreates the schema for a clean SQL Editor install. Existing schemas
+should use the migration runner (or `0002_observation_natural_key.sql`).
 
 ## 4. Run the API against Supabase
 

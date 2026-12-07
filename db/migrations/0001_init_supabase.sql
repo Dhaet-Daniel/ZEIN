@@ -189,7 +189,9 @@ create table if not exists observations (
 
 -- Natural key used by the ingestion service to suppress duplicates. It is
 -- dataset-scoped so two institutions can report the same indicator/place/period
--- without one suppressing the other.
+-- without one suppressing the other. This script recreates the schema from
+-- scratch; for an already-migrated database apply
+-- 0002_observation_natural_key.sql instead.
 create unique index if not exists ux_observation_natural_key on observations (
   coalesce(dataset_id, ''),
   indicator_code,

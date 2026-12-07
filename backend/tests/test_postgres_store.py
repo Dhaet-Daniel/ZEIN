@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +84,17 @@ def test_bulk_insert_and_audit(pg_store):
     assert pg_store.count("audit_events", actor="tester") == 1
 
 
+def _index_definition(store, index_name: str) -> str:
+    with store.pool.connection() as conn:
+        row = conn.execute(
+            "select indexdef from pg_indexes "
+            "where schemaname = current_schema() and indexname = %s",
+            (index_name,),
+        ).fetchone()
+    assert row is not None, f"index {index_name} was not created"
+    return row[0]
+
+
 def test_observation_natural_key_is_unique(pg_store):
     base = {
         "indicator_code": "RAINFALL_MM",
@@ -94,10 +106,57 @@ def test_observation_natural_key_is_unique(pg_store):
         "unit_code": "MM",
         "value": 12.5,
     }
-    pg_store.insert("observations", {"id": "obs_a", **base})
+    assert "dataset_id" in _index_definition(pg_store, "ux_observation_natural_key")
+    pg_store.insert("observations", {"id": "obs_a", "dataset_id": "DSET-A", **base})
     with pytest.raises(Exception):
-        pg_store.insert("observations", {"id": "obs_b", **base})
-    assert pg_store.count("observations") == 1
+        pg_store.insert("observations", {"id": "obs_b", "dataset_id": "DSET-A", **base})
+    pg_store.insert("observations", {"id": "obs_c", "dataset_id": "DSET-B", **base})
+    assert pg_store.count("observations") == 2
     assert (
         pg_store.find("observations", indicator_code="RAINFALL_MM")[0]["value"] == 12.5
     )
+
+
+def test_followup_migration_rebuilds_legacy_index_without_data_loss(pg_store):
+    from app.postgres_schema import MIGRATIONS_DIR, apply_migrations
+
+    assert DSN is not None
+    with pg_store.pool.connection() as conn:
+        conn.execute("drop index ux_observation_natural_key")
+        conn.execute(
+            "create unique index ux_observation_natural_key on observations ("
+            "indicator_code, coalesce(geography_id, ''), coalesce(commodity_id, ''), "
+            "coalesce(market_id, ''), observation_period, status_type, unit_code)"
+        )
+    assert "dataset_id" not in _index_definition(pg_store, "ux_observation_natural_key")
+
+    base = {
+        "indicator_code": "RAINFALL_MM",
+        "geography_id": "ZM-LUSAKA-LUSAKA",
+        "commodity_id": None,
+        "market_id": None,
+        "observation_period": "2025-02",
+        "status_type": "actual",
+        "unit_code": "MM",
+        "value": 18.0,
+    }
+    pg_store.insert(
+        "observations", {"id": "obs_legacy", "dataset_id": "DSET-A", **base}
+    )
+    assert pg_store.count("observations") == 1
+
+    apply_migrations(
+        DSN,
+        schema=pg_store.schema,
+        sql_path=Path(MIGRATIONS_DIR) / "0002_observation_natural_key.sql",
+    )
+
+    assert "dataset_id" in _index_definition(pg_store, "ux_observation_natural_key")
+    assert pg_store.count("observations") == 1
+    assert pg_store.get("observations", "obs_legacy") is not None
+    pg_store.insert("observations", {"id": "obs_scope", "dataset_id": "DSET-B", **base})
+    assert pg_store.count("observations") == 2
+    with pytest.raises(Exception):
+        pg_store.insert(
+            "observations", {"id": "obs_duplicate", "dataset_id": "DSET-B", **base}
+        )

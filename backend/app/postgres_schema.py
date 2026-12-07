@@ -11,9 +11,18 @@ import re
 from pathlib import Path
 
 _SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-DEFAULT_SQL = (
-    Path(__file__).resolve().parents[2] / "db" / "migrations" / "0001_init.sql"
-)
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "db" / "migrations"
+DEFAULT_SQL = MIGRATIONS_DIR / "0001_init.sql"
+
+
+def default_migration_paths() -> list[Path]:
+    """Ordered runner migrations, excluding the destructive Supabase reset script."""
+    paths = sorted(
+        path
+        for path in MIGRATIONS_DIR.glob("[0-9][0-9][0-9][0-9]_*.sql")
+        if not path.name.endswith("_supabase.sql")
+    )
+    return paths or [DEFAULT_SQL]
 
 
 def _check_schema(schema: str) -> str:
@@ -52,12 +61,12 @@ def apply_migrations(
     if not dsn:
         raise ValueError("A PostgreSQL DSN is required")
     schema = _check_schema(schema)
-    path = Path(sql_path) if sql_path else DEFAULT_SQL
-    if not path.exists():
-        raise FileNotFoundError(f"Migration SQL not found: {path}")
-
-    sql = path.read_text(encoding="utf-8")
-    statements = _split_statements(sql)
+    paths = [Path(sql_path)] if sql_path else default_migration_paths()
+    migrations = []
+    for path in paths:
+        if not path.exists():
+            raise FileNotFoundError(f"Migration SQL not found: {path}")
+        migrations.append((path, _split_statements(path.read_text(encoding="utf-8"))))
 
     with psycopg.connect(
         dsn, connect_timeout=connect_timeout, autocommit=False
@@ -67,8 +76,9 @@ def apply_migrations(
                 cur.execute(f'drop schema if exists "{schema}" cascade')
             cur.execute(f'create schema if not exists "{schema}"')
             cur.execute(f'set search_path to "{schema}"')
-            for statement in statements:
-                cur.execute(statement)
+            for _, statements in migrations:
+                for statement in statements:
+                    cur.execute(statement)
             cur.execute(
                 "select table_name from information_schema.tables "
                 "where table_schema = %s and table_type = 'BASE TABLE' "
