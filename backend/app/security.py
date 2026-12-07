@@ -113,8 +113,25 @@ def get_current_user(request: Request, store: Store = Depends(get_store)) -> dic
 def require_roles(*roles: str):
     allowed = set(roles)
 
-    def dependency(user: dict = Depends(get_current_user)) -> dict:
+    def dependency(
+        request: Request,
+        user: dict = Depends(get_current_user),
+        store: Store = Depends(get_store),
+    ) -> dict:
         if user.get("role") not in allowed:
+            store.audit(
+                user.get("email", "unknown"),
+                "access.role.denied",
+                "endpoint",
+                None,
+                "denied",
+                {
+                    "role": user.get("role"),
+                    "required_roles": sorted(allowed),
+                    "method": request.method,
+                    "path": request.url.path,
+                },
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
