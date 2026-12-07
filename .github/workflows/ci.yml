@@ -76,6 +76,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build API image
-        run: docker build -t zein-api:ci ./backend
+        run: docker build -t zein-api:ci -f backend/Dockerfile .
       - name: Build dashboard image
         run: docker build -t zein-web:ci ./frontend
