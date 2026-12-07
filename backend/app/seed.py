@@ -303,6 +303,14 @@ DATASETS = [
 ]
 
 
+# Demo datasets are intentionally shared with the platform office so the
+# competition demonstration keeps working, while the scope engine still
+# demonstrates ownership and restricted-data control.
+for _dataset in DATASETS:
+    _dataset.setdefault("access_level", "shared")
+    _dataset.setdefault("shared_with_orgs", ["ORG-ZEIN"])
+
+
 RELATIONSHIP_EVIDENCE = [
     {
         "id": "EVD-FC-01",
@@ -658,6 +666,25 @@ def _bootstrap(store: Store) -> None:
             "created_at": now,
         },
     )
+
+
+def ensure_access_metadata(store: Store) -> int:
+    """Backfill explicit access scope on pre-existing synthetic demo datasets.
+
+    New seeds carry ``access_level``/``shared_with_orgs`` directly; this keeps
+    older local stores (created before the scope engine) working without
+    weakening restricted institutional data.
+    """
+    changed = 0
+    for dataset in store.all("datasets"):
+        if dataset.get("is_synthetic") and not dataset.get("access_level"):
+            store.update(
+                "datasets",
+                dataset["id"],
+                {"access_level": "shared", "shared_with_orgs": ["ORG-ZEIN"]},
+            )
+            changed += 1
+    return changed
 
 
 def seed_if_empty(store: Store) -> bool:

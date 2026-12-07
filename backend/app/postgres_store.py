@@ -212,6 +212,15 @@ class PostgresStore(Store):
             ).fetchone()
         return row is not None
 
+    def delete_many(self, table: str, record_ids: Iterable[str]) -> int:
+        table = self._table(table)
+        ids = list(dict.fromkeys(record_ids))
+        if not ids:
+            return 0
+        with self.pool.connection() as conn:
+            result = conn.execute(f"delete from {table} where id = any(%s)", (ids,))
+        return int(result.rowcount or 0)
+
     # -- convenience ------------------------------------------------------
     def audit(
         self,

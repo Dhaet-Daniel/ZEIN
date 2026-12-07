@@ -6,11 +6,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 
 from app.modules.governance import service
 from app.schemas import DatasetCreate, SourceCreate
+from app.scoping import build_scoped_store
 from app.security import (
     READ_GOVERNANCE,
     READ_INTEL,
     SUBMIT_DATA,
     WRITE_GOVERNANCE,
+    assert_dataset_access,
     get_current_user,
     require_roles,
 )
@@ -43,12 +45,28 @@ def load_demo(
     return result
 
 
+@router.post("/demo/reset", status_code=200)
+def reset_demo(
+    store: Store = Depends(get_store),
+    user: dict = Depends(require_roles("admin")),
+) -> dict:
+    from app.demo import reset_demo as _reset_demo
+
+    try:
+        return _reset_demo(store, user["email"])
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "DEMO_RESET_FAILED", "message": str(exc)},
+        )
+
+
 @router.get("/data-sources")
 def list_sources(
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
-    return {"sources": store.all("data_sources")}
+    return {"sources": build_scoped_store(store, user).all("data_sources")}
 
 
 @router.post("/data-sources", status_code=201)
@@ -57,6 +75,19 @@ def create_source(
     store: Store = Depends(get_store),
     user: dict = Depends(require_roles(*WRITE_GOVERNANCE)),
 ) -> dict:
+    # Never trust a client-supplied organisation for institutional users.
+    if user.get("role") != "admin":
+        payload.organization_code = user.get("organization_code")
+    elif payload.organization_code and not store.get(
+        "organizations", payload.organization_code
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "UNKNOWN_ORGANIZATION",
+                "message": "organization_code is not registered",
+            },
+        )
     try:
         return service.register_source(store, user["email"], payload.model_dump())
     except Exception as exc:  # noqa: BLE001
@@ -69,16 +100,17 @@ def create_source(
 @router.get("/datasets")
 def list_datasets(
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
-    datasets = store.all("datasets")
+    scoped = build_scoped_store(store, user)
+    datasets = scoped.all("datasets")
     for dataset in datasets:
-        dataset["observation_count"] = store.count(
+        dataset["observation_count"] = scoped.count(
             "observations", dataset_id=dataset["id"]
         )
         dataset["latest_version"] = (
             sorted(
-                store.find("dataset_versions", dataset_id=dataset["id"]),
+                scoped.find("dataset_versions", dataset_id=dataset["id"]),
                 key=lambda version: version.get("created_at") or "",
                 reverse=True,
             )
@@ -93,6 +125,19 @@ def create_dataset(
     store: Store = Depends(get_store),
     user: dict = Depends(require_roles(*WRITE_GOVERNANCE)),
 ) -> dict:
+    source = store.get("data_sources", payload.source_id)
+    if not source:
+        raise HTTPException(status_code=400, detail="Source does not exist")
+    if user.get("role") != "admin" and source.get("organization_code") != user.get(
+        "organization_code"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "SOURCE_ACCESS_DENIED",
+                "message": "You may only register datasets for your own organisation's sources",
+            },
+        )
     try:
         return service.register_dataset(store, user["email"], payload.model_dump())
     except service.IngestionError as exc:
@@ -106,11 +151,9 @@ def create_dataset(
 def get_dataset(
     dataset_id: str,
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
-    dataset = store.get("datasets", dataset_id)
-    if not dataset:
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    dataset = assert_dataset_access(store, user, dataset_id, action="read")
     dataset["versions"] = store.find("dataset_versions", dataset_id=dataset_id)
     dataset["observation_count"] = store.count("observations", dataset_id=dataset_id)
     return dataset
@@ -119,9 +162,9 @@ def get_dataset(
 @router.get("/ingestion-jobs")
 def list_jobs(
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
-    jobs = store.all("ingestion_jobs")
+    jobs = build_scoped_store(store, user).all("ingestion_jobs")
     jobs.sort(key=lambda job: job.get("started_at") or "", reverse=True)
     return {"jobs": jobs, "count": len(jobs)}
 
@@ -133,6 +176,7 @@ async def submit_ingestion(
     store: Store = Depends(get_store),
     user: dict = Depends(require_roles(*SUBMIT_DATA)),
 ) -> dict:
+    assert_dataset_access(store, user, dataset_id, action="submit")
     filename = file.filename or "upload.csv"
     if not filename.lower().endswith(".csv"):
         raise HTTPException(
@@ -174,11 +218,12 @@ async def submit_ingestion(
 def get_job(
     job_id: str,
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
     job = store.get("ingestion_jobs", job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Ingestion job not found")
+    assert_dataset_access(store, user, job.get("dataset_id"), action="read")
     job["quality_issues"] = store.find("quality_issues", ingestion_job_id=job_id)
     job["dataset_version"] = store.get(
         "dataset_versions", job.get("dataset_version_id")
@@ -194,9 +239,11 @@ def list_quality_issues(
     status: str | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_GOVERNANCE)),
+    user: dict = Depends(require_roles(*READ_GOVERNANCE)),
 ) -> dict:
-    issues = store.all("quality_issues")
+    if dataset_id:
+        assert_dataset_access(store, user, dataset_id, action="read")
+    issues = build_scoped_store(store, user).all("quality_issues")
     if job_id:
         issues = [issue for issue in issues if issue.get("ingestion_job_id") == job_id]
     if dataset_id:
@@ -238,20 +285,21 @@ def audit_events(
 @router.get("/freshness")
 def freshness(
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_INTEL)),
+    user: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
-    return {"datasets": service.dataset_freshness(store)}
+    return {"datasets": service.dataset_freshness(build_scoped_store(store, user))}
 
 
 @router.get("/observations/{observation_id}")
 def observation_lineage(
     observation_id: str,
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_INTEL)),
+    user: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     observation = store.get("observations", observation_id)
     if not observation:
         raise HTTPException(status_code=404, detail="Observation not found")
+    assert_dataset_access(store, user, observation.get("dataset_id"), action="read")
     job = store.get("ingestion_jobs", observation.get("ingestion_job_id"))
     version = store.get("dataset_versions", observation.get("dataset_version_id"))
     return {
@@ -268,9 +316,11 @@ def lineage(
     job_id: str | None = Query(None),
     limit: int = Query(20, ge=1, le=200),
     store: Store = Depends(get_store),
-    _: dict = Depends(require_roles(*READ_INTEL)),
+    user: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
-    observations = store.all("observations")
+    if dataset_id:
+        assert_dataset_access(store, user, dataset_id, action="read")
+    observations = build_scoped_store(store, user).all("observations")
     if dataset_id:
         observations = [
             obs for obs in observations if obs.get("dataset_id") == dataset_id

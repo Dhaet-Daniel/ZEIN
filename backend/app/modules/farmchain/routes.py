@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.modules.farmchain import service
 from app.security import READ_INTEL, require_roles
-from app.store import Store, get_store
+from app.scoping import get_scoped_store
 
 router = APIRouter(prefix="/farmchain", tags=["farmchain"])
 
@@ -37,7 +37,7 @@ def production(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
     status_type: str | None = Query(None),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.production(
@@ -54,7 +54,7 @@ def weather(
     province_code: str | None = Query(None),
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.weather(
@@ -70,7 +70,7 @@ def weather(
 def storage(
     geography_id: str | None = Query(None),
     province_code: str | None = Query(None),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.storage(
@@ -81,7 +81,7 @@ def storage(
 @router.get("/food-security")
 def food_security(
     commodity_id: str = Query("MAIZE"),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.food_security(store, commodity_id=commodity_id)
@@ -91,7 +91,7 @@ def food_security(
 def surplus_deficit(
     commodity_id: str = Query("MAIZE"),
     geography_id: str | None = Query(None),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.surplus_deficit(
@@ -102,7 +102,7 @@ def surplus_deficit(
 @router.get("/recommendations")
 def recommendations(
     commodity_id: str = Query("MAIZE"),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     user: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.recommendations(
@@ -113,7 +113,7 @@ def recommendations(
 @router.get("/forecasts")
 def forecasts(
     commodity_id: str = Query("MAIZE"),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.forecast_refs(store, commodity_id=commodity_id)
@@ -122,7 +122,7 @@ def forecasts(
 @router.get("/summary")
 def summary(
     commodity_id: str = Query("MAIZE"),
-    store: Store = Depends(get_store),
+    store = Depends(get_scoped_store),
     _: dict = Depends(require_roles(*READ_INTEL)),
 ) -> dict:
     return service.summary(store, commodity_id=commodity_id)
