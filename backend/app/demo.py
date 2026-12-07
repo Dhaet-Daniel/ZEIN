@@ -8,7 +8,7 @@ demonstrating the Phase 1 workflow.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 from app.config import settings
 from app.modules.governance.service import IngestionError, ingest_csv
@@ -63,6 +63,80 @@ def demo_dataset_ids(store) -> set[str]:
     }
 
 
+def observation_dataset_ids(store) -> set[str]:
+    """Dataset IDs contributing to the currently stored observations."""
+    return {
+        str(observation["dataset_id"])
+        for observation in store.all("observations")
+        if observation.get("dataset_id")
+    }
+
+
+def scoped_output_metadata(
+    store, dataset_ids: Iterable[str] | None = None
+) -> dict[str, Any]:
+    """Explicit provenance for derived outputs.
+
+    An output is demo-scoped only when every contributing dataset is a known
+    synthetic demo sample. Records without this metadata are treated as
+    non-demo and are never removed by a demo reset.
+    """
+    demo_ids = demo_dataset_ids(store)
+    contributing = {
+        str(dataset_id)
+        for dataset_id in (
+            dataset_ids if dataset_ids is not None else observation_dataset_ids(store)
+        )
+        if dataset_id
+    }
+    return {
+        "dataset_ids": sorted(contributing),
+        "demo_scope": bool(contributing and demo_ids and contributing <= demo_ids),
+    }
+
+
+def is_demo_scoped_record(record: dict[str, Any], demo_ids: set[str]) -> bool:
+    """Return True only for records with explicit demo ownership."""
+    if record.get("demo_scope") is False:
+        return False
+    if record.get("demo_scope") is True:
+        return True
+    dataset_ids = {
+        str(dataset_id)
+        for dataset_id in (record.get("dataset_ids") or [])
+        if dataset_id
+    }
+    return bool(dataset_ids and dataset_ids <= demo_ids)
+
+
+def ensure_demo_derived_metadata(store) -> int:
+    """Backfill explicit scope metadata on legacy demo-only derived records.
+
+    This only runs when every stored observation belongs to a demo dataset, so
+    it cannot reclassify an output derived from institutional data.
+    """
+    demo_ids = demo_dataset_ids(store)
+    contributing = observation_dataset_ids(store)
+    if not demo_ids or not contributing or not contributing <= demo_ids:
+        return 0
+
+    changed = 0
+    for table in ("impact_evaluations", "recommendations"):
+        for record in store.all(table):
+            if "demo_scope" in record or "dataset_ids" in record:
+                continue
+            store.update(
+                table,
+                record["id"],
+                {
+                    "dataset_ids": sorted(contributing),
+                    "demo_scope": True,
+                },
+            )
+            changed += 1
+    return changed
+
+
 def reset_demo(store, actor: str) -> dict[str, Any]:
     """Clear and rebuild only the isolated demonstration data.
 
@@ -73,6 +147,7 @@ def reset_demo(store, actor: str) -> dict[str, Any]:
     demo_ids = demo_dataset_ids(store)
     if not demo_ids:
         raise RuntimeError("No isolated demo datasets found; refusing to reset")
+    ensure_demo_derived_metadata(store)
 
     obs_ids = [
         obs["id"]
@@ -104,23 +179,14 @@ def reset_demo(store, actor: str) -> dict[str, Any]:
         store.delete_many(table, ids)
     store.delete_many("forecast_runs", demo_run_ids)
 
-    # Derived demo outputs have stable demo ids; only those patterns are cleared.
-    store.delete_many(
-        "impact_evaluations",
-        [
+    cleared_derived = 0
+    for table in ("impact_evaluations", "recommendations"):
+        ids = [
             record["id"]
-            for record in store.all("impact_evaluations")
-            if str(record.get("id", "")).startswith("CHAIN-")
-        ],
-    )
-    store.delete_many(
-        "recommendations",
-        [
-            record["id"]
-            for record in store.all("recommendations")
-            if str(record.get("id", "")).startswith("REC-DIST-")
-        ],
-    )
+            for record in store.all(table)
+            if is_demo_scoped_record(record, demo_ids)
+        ]
+        cleared_derived += store.delete_many(table, ids)
 
     for dataset_id in demo_ids:
         store.update(
@@ -143,6 +209,7 @@ def reset_demo(store, actor: str) -> dict[str, Any]:
             "observations": len(obs_ids),
             "batches": cleared_batches,
             "forecast_runs": len(demo_run_ids),
+            "derived_records": cleared_derived,
         },
         "reloaded": rebuilt.get("totals"),
         "ingested": rebuilt.get("ingested"),
@@ -167,6 +234,7 @@ def ensure_demo(
     store, force_ingest: bool = False, run_forecasts: bool = True
 ) -> dict[str, Any]:
     started = utc_now()
+    ensure_demo_derived_metadata(store)
     ingested: list[dict[str, Any]] = []
     if force_ingest or store.count("observations") == 0:
         ingested = load_demo_datasets(store)

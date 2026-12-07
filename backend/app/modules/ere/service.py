@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.analytics.ere_analysis import evaluate_chain, evaluate_relationship
+from app.demo import scoped_output_metadata
 from app.utils import utc_now
 
 
@@ -48,26 +49,25 @@ def relationships_by_code(store) -> dict[str, dict]:
 
 def impacts(store, commodity_id: str = "MAIZE") -> dict[str, Any]:
     chain = evaluate_chain(store, commodity_id=commodity_id)
-    store.upsert(
-        "impact_evaluations",
-        {
-            "id": chain["chain_id"],
-            "commodity_id": commodity_id,
-            "generated_at": chain["generated_at"],
-            "summary": chain["summary"],
-            "links": [
-                {
-                    "code": link.get("code"),
-                    "name": link.get("name"),
-                    "evaluation_status": link.get("evaluation_status"),
-                    "summary": link.get("summary"),
-                }
-                for link in chain["links"]
-            ],
-            "causation_claim": False,
-            "narrative": chain["narrative"],
-        },
-    )
+    record = {
+        "id": chain["chain_id"],
+        "commodity_id": commodity_id,
+        "generated_at": chain["generated_at"],
+        "summary": chain["summary"],
+        "links": [
+            {
+                "code": link.get("code"),
+                "name": link.get("name"),
+                "evaluation_status": link.get("evaluation_status"),
+                "summary": link.get("summary"),
+            }
+            for link in chain["links"]
+        ],
+        "causation_claim": False,
+        "narrative": chain["narrative"],
+        **scoped_output_metadata(store),
+    }
+    store.upsert("impact_evaluations", record)
     return chain
 
 

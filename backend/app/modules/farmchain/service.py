@@ -20,6 +20,7 @@ from app.analytics.common import (
     series_records,
     to_records,
 )
+from app.demo import scoped_output_metadata
 from app.utils import new_id, utc_now
 
 PRODUCTION_INDICATORS = ["PRODUCTION_TONNES", "AREA_HA", "YIELD_T_HA"]
@@ -388,6 +389,7 @@ def recommendations(
         parts = geography_id.split("-")
         return parts[1] if len(parts) > 2 else geography_id
 
+    scope_metadata = scoped_output_metadata(store)
     options = []
     for deficit in deficits:
         needed = abs(float(deficit["balance_tonnes"]))
@@ -450,6 +452,7 @@ def recommendations(
             },
             "limitations": "Decision support only. ZEIN does not instruct commodity movements.",
             "generated_at": utc_now(),
+            **scope_metadata,
         }
         store.upsert("recommendations", record)
         options.append(record)
