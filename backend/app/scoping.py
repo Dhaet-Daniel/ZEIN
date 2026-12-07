@@ -24,6 +24,12 @@ _DATASET_BOUND = {
     "quality_issues",
 }
 
+_DERIVED_DATASET_BOUND = {
+    "impact_evaluations",
+    "recommendations",
+    "forecast_runs",
+}
+
 
 class ScopedStore:
     """Read-scoped proxy over a Store for one authenticated user."""
@@ -44,6 +50,13 @@ class ScopedStore:
             return record.get("id") in self.allowed_dataset_ids
         if table in _DATASET_BOUND:
             return record.get("dataset_id") in self.allowed_dataset_ids
+        if table in _DERIVED_DATASET_BOUND:
+            dataset_ids = {
+                str(dataset_id)
+                for dataset_id in (record.get("dataset_ids") or [])
+                if dataset_id
+            }
+            return bool(dataset_ids and dataset_ids <= self.allowed_dataset_ids)
         if table == "data_sources":
             return record.get("id") in self.allowed_source_ids
         return True

@@ -134,13 +134,12 @@ def _trailing_window(
 
 
 def _name_map(*frames) -> dict[str, str]:
-    combined = pd.concat(
-        [
-            frame[["geography_id", "geography_name"]]
-            for frame in frames
-            if not frame.empty
-        ]
-    ).dropna()
+    parts = [
+        frame[["geography_id", "geography_name"]] for frame in frames if not frame.empty
+    ]
+    if not parts:
+        return {}
+    combined = pd.concat(parts).dropna()
     return (
         combined.drop_duplicates().set_index("geography_id")["geography_name"].to_dict()
     )

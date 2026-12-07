@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.analytics.forecasting import build_forecast, series_snapshot
+from app.demo import scoped_output_metadata
 from app.utils import new_id, utc_now
 
 TARGET_TO_DEFINITION = {
@@ -27,6 +28,25 @@ def get_models(store) -> dict[str, Any]:
             v for v in versions if v["model_definition_id"] == definition["id"]
         ]
     return {"definitions": definitions, "targets": list(TARGET_TO_DEFINITION)}
+
+
+def _forecast_dataset_ids(
+    store, target: str, commodity_id: str, geography_id: str | None
+) -> set[str]:
+    dataset_ids: set[str] = set()
+    for observation in store.all("observations"):
+        if observation.get("indicator_code") != target:
+            continue
+        if commodity_id and observation.get("commodity_id") != commodity_id:
+            continue
+        if geography_id and observation.get("geography_id") != geography_id:
+            continue
+        if target == "PRODUCTION_TONNES" and observation.get("status_type") != "actual":
+            continue
+        dataset_id = observation.get("dataset_id")
+        if dataset_id:
+            dataset_ids.add(str(dataset_id))
+    return dataset_ids
 
 
 def _serialise_run(store, run: dict, include_values: bool = True) -> dict[str, Any]:
@@ -97,6 +117,10 @@ def create_forecast_run(store, actor: str, payload: dict) -> dict[str, Any]:
         "generated_at": now,
         "created_by": actor,
         "unit_code": indicator.get("unit_code"),
+        **scoped_output_metadata(
+            store,
+            _forecast_dataset_ids(store, target, commodity_id, geography_id),
+        ),
     }
 
     if result["status"] != "completed":

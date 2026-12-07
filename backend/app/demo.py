@@ -121,7 +121,7 @@ def ensure_demo_derived_metadata(store) -> int:
         return 0
 
     changed = 0
-    for table in ("impact_evaluations", "recommendations"):
+    for table in ("impact_evaluations", "recommendations", "forecast_runs"):
         for record in store.all(table):
             if "demo_scope" in record or "dataset_ids" in record:
                 continue
@@ -240,14 +240,20 @@ def ensure_demo(
         ingested = load_demo_datasets(store)
 
     forecasts: list[dict[str, Any]] = []
-    if (
-        run_forecasts
-        and store.count("forecast_runs") == 0
-        and store.count("observations") > 0
-    ):
+    existing_demo_targets = {
+        run.get("target_indicator_code")
+        for run in store.all("forecast_runs")
+        if run.get("created_by") == DEMO_ACTOR
+    }
+    missing_targets = [
+        target
+        for target in ("PRODUCTION_TONNES", "MARKET_PRICE")
+        if target not in existing_demo_targets
+    ]
+    if run_forecasts and store.count("observations") > 0 and missing_targets:
         from app.modules.forecasting.service import ForecastError, create_forecast_run
 
-        for target in ("PRODUCTION_TONNES", "MARKET_PRICE"):
+        for target in missing_targets:
             try:
                 run = create_forecast_run(
                     store,
