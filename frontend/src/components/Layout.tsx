@@ -166,6 +166,12 @@ export function Layout() {
 
   return (
     <div className="min-h-screen bg-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-ink-950 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 lg:block">{sidebar}</aside>
 
       {mobileOpen ? (
@@ -210,7 +216,7 @@ export function Layout() {
         </header>
 
         <DemoBanner />
-        <main className="mx-auto max-w-[1440px] px-4 py-6 lg:px-8">
+        <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1440px] px-4 py-6 outline-none lg:px-8">
           <Outlet />
         </main>
       </div>

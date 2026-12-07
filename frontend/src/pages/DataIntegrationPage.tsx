@@ -51,6 +51,7 @@ export function DataIntegrationPage() {
   const [uploadResult, setUploadResult] = useState<any>(null);
 
   const [demoLoading, setDemoLoading] = useState(false);
+  const [demoResetting, setDemoResetting] = useState(false);
   const [demoResult, setDemoResult] = useState<any>(null);
 
   const [showSourceForm, setShowSourceForm] = useState(false);
@@ -117,6 +118,26 @@ export function DataIntegrationPage() {
     }
   }
 
+
+  async function resetDemo() {
+    if (!token) return;
+    const confirmed = window.confirm(
+      "Reset ONLY the synthetic demo data? Institutional datasets, users and audit history will not be touched."
+    );
+    if (!confirmed) return;
+    setDemoResetting(true);
+    setDemoResult(null);
+    try {
+      const result = await api<any>("/demo/reset", { method: "POST", token });
+      setDemoResult(result);
+      reloadAll();
+    } catch (err: any) {
+      setDemoResult({ ok: false, error: err?.message || "Demo reset failed" });
+    } finally {
+      setDemoResetting(false);
+    }
+  }
+
   async function submitSource(event: FormEvent) {
     event.preventDefault();
     if (!token) return;
@@ -174,9 +195,25 @@ export function DataIntegrationPage() {
         description="Phase 1 foundation: register sources, ingest batches, validate, quarantine, standardise, and preserve provenance before any intelligence is produced."
         actions={
           isAdmin ? (
-            <button type="button" className="btn-primary no-print" onClick={() => void loadDemo()} disabled={demoLoading}>
-              {demoLoading ? "Loading demo…" : "Load demo datasets"}
-            </button>
+            <div className="no-print flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => void resetDemo()}
+                disabled={demoResetting || demoLoading}
+                title="Clear and rebuild only the synthetic demo data (isolated from institutional data)"
+              >
+                {demoResetting ? "Resetting demo..." : "Reset demo data"}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void loadDemo()}
+                disabled={demoLoading || demoResetting}
+              >
+                {demoLoading ? "Loading demo..." : "Load demo datasets"}
+              </button>
+            </div>
           ) : (
             <Badge tone="slate">Admin required to reload demo</Badge>
           )
@@ -198,16 +235,23 @@ export function DataIntegrationPage() {
       {demoResult ? (
         <div className="mb-5 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm">
           <p className="font-semibold text-brand-800">
-            {demoResult.ok === false ? "Demo load failed" : "Demo datasets processed through the ingestion pipeline"}
+            {demoResult.ok === false
+              ? "Demo operation failed"
+              : demoResult.demo_dataset_ids
+              ? "Demo environment reset to the approved baseline"
+              : "Demo datasets processed through the ingestion pipeline"}
           </p>
           {demoResult.ok === false ? (
             <p className="text-brand-700">{demoResult.error}</p>
           ) : (
             <>
               <p className="mt-1 text-xs text-brand-700">
-                {demoResult.totals?.observations} curated observations · {demoResult.totals?.ingestion_jobs} ingestion jobs ·{" "}
-                {demoResult.totals?.forecast_runs} forecast runs. Re-ingesting is safe: duplicate detection
-                prevents duplicate observations.
+                {(demoResult.reloaded ?? demoResult.totals)?.observations} curated observations ?{" "}
+                {(demoResult.reloaded ?? demoResult.totals)?.ingestion_jobs} ingestion jobs ?{" "}
+                {(demoResult.reloaded ?? demoResult.totals)?.forecast_runs} forecast runs.
+                {demoResult.demo_dataset_ids
+                  ? ` Reset cleared ${demoResult.cleared?.observations ?? 0} demo rows and rebuilt isolated demo data only.`
+                  : " Re-ingesting is safe: duplicate detection prevents duplicate observations."}
               </p>
               <JsonBlock data={demoResult} label="Demo load result" />
             </>
