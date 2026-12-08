@@ -950,6 +950,7 @@ def ingest_csv(
         return fail(
             "MISSING_COLUMNS", f"Missing required columns: {', '.join(sorted(missing))}"
         )
+    after_schema_validation = time.perf_counter()
 
     # dataset version is created only after schema-level validation passes
     version = {
@@ -984,6 +985,8 @@ def ingest_csv(
     rows_received = rows_accepted = rows_rejected = rows_duplicate = 0
     observations_accepted = 0
     warning_count = 0
+    validate_map_seconds = 0.0
+    duplicate_detection_seconds = 0.0
 
     for row_number, (_, series) in enumerate(
         frame.iterrows(), start=2
@@ -993,7 +996,9 @@ def ingest_csv(
             str(key): ("" if value is None else str(value))
             for key, value in series.items()
         }
+        stage_start = time.perf_counter()
         observations, errors, warnings = handler(row, refs, ctx)
+        validate_map_seconds += time.perf_counter() - stage_start
 
         if errors:
             rows_rejected += 1
@@ -1017,6 +1022,7 @@ def ingest_csv(
             )
             continue
 
+        stage_start = time.perf_counter()
         new_observations = []
         for observation in observations:
             key = _natural_key(observation)
@@ -1024,6 +1030,7 @@ def ingest_csv(
                 continue
             seen_keys.add(key)
             new_observations.append(observation)
+        duplicate_detection_seconds += time.perf_counter() - stage_start
 
         if not new_observations:
             rows_duplicate += 1
@@ -1094,10 +1101,18 @@ def ingest_csv(
             if error_count == 0
             else f"{rows_rejected} row(s) quarantined",
             "timings": {
+                "parse_seconds": round(after_read - started_perf, 4),
+                "schema_validation_seconds": round(
+                    after_schema_validation - after_read, 4
+                ),
+                "validation_mapping_seconds": round(validate_map_seconds, 4),
+                "duplicate_detection_seconds": round(duplicate_detection_seconds, 4),
+                "persistence_seconds": round(time.perf_counter() - after_map, 4),
+                "total_seconds": round(time.perf_counter() - started_perf, 4),
+                # Backward-compatible aggregate kept for existing report readers.
                 "read_seconds": round(after_read - started_perf, 4),
                 "validate_map_seconds": round(after_map - after_read, 4),
                 "commit_seconds": round(time.perf_counter() - after_map, 4),
-                "total_seconds": round(time.perf_counter() - started_perf, 4),
             },
         },
     )

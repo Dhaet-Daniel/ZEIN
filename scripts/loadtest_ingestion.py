@@ -106,12 +106,20 @@ def run() -> list[dict]:
                     "rows_accepted": job.get("rows_accepted"),
                     "rows_rejected": job.get("rows_rejected"),
                     "rows_duplicate": job.get("rows_duplicate"),
-                    "observations": job.get("observations_accepted"),
+                    "observations_committed": job.get("observations_accepted"),
                     "status": job.get("status"),
-                    "read": timings.get("read_seconds"),
-                    "map": timings.get("validate_map_seconds"),
-                    "commit": timings.get("commit_seconds"),
-                    "total": timings.get("total_seconds"),
+                    "parse_seconds": timings.get("parse_seconds"),
+                    "schema_validation_seconds": timings.get(
+                        "schema_validation_seconds"
+                    ),
+                    "validation_mapping_seconds": timings.get(
+                        "validation_mapping_seconds"
+                    ),
+                    "duplicate_detection_seconds": timings.get(
+                        "duplicate_detection_seconds"
+                    ),
+                    "persistence_seconds": timings.get("persistence_seconds"),
+                    "total_seconds": timings.get("total_seconds"),
                     "peak_mb": round(peak / (1024 * 1024), 2),
                     "stored_observations": store.count("observations"),
                 }
@@ -120,8 +128,9 @@ def run() -> list[dict]:
                 f"{size:>5} rows run {repetition}: "
                 f"{job.get('rows_accepted')} accepted, "
                 f"{job.get('rows_rejected')} rejected, "
-                f"{job.get('observations_accepted')} observations, "
-                f"{timings.get('total_seconds')}s"
+                f"{job.get('rows_duplicate')} duplicate, "
+                f"{job.get('observations_accepted')} committed observations, "
+                f"total={timings.get('total_seconds')}s"
             )
     return results
 
@@ -144,29 +153,32 @@ def write_report(results: list[dict]) -> None:
         "",
         "## Results",
         "",
-        "| Rows | Run | Received | Accepted | Rejected | Duplicates | Observations | Status | Read (s) | Map (s) | Commit (s) | Total (s) | Peak MB |",
-        "|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|",
+        "| Rows | Run | Received | Accepted | Rejected | Duplicates | Committed observations | Status | Parse (s) | Schema validation (s) | Validation+mapping (s) | Duplicate detection (s) | Persistence (s) | Total (s) | Peak MB |",
+        "|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in results:
         lines.append(
             "| {size} | {run} | {rows_received} | {rows_accepted} | {rows_rejected} | "
-            "{rows_duplicate} | {observations} | {status} | {read} | {map} | {commit} | "
-            "{total} | {peak_mb} |".format(**row)
+            "{rows_duplicate} | {observations_committed} | {status} | {parse_seconds} | "
+            "{schema_validation_seconds} | {validation_mapping_seconds} | {duplicate_detection_seconds} | "
+            "{persistence_seconds} | {total_seconds} | {peak_mb} |".format(**row)
         )
 
     lines += [
         "",
         "## Averages by size",
         "",
-        "| Rows | Avg total (s) | Avg commit (s) | Avg peak MB | Observations |",
-        "|---:|---:|---:|---:|---:|",
+        "| Rows | Avg parse (s) | Avg schema validation (s) | Avg validation+mapping (s) | Avg duplicate detection (s) | Avg persistence (s) | Avg total (s) | Avg peak MB | Committed observations |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for size in SIZES:
         group = [row for row in results if row["size"] == size]
         avg = lambda key: round(sum(row[key] for row in group) / len(group), 4)  # noqa: E731
-        observations = group[0]["observations"]
+        observations = group[0]["observations_committed"]
         lines.append(
-            f"| {size} | {avg('total')} | {avg('commit')} | {avg('peak_mb')} | {observations} |"
+            f"| {size} | {avg('parse_seconds')} | {avg('schema_validation_seconds')} | "
+            f"{avg('validation_mapping_seconds')} | {avg('duplicate_detection_seconds')} | "
+            f"{avg('persistence_seconds')} | {avg('total_seconds')} | {avg('peak_mb')} | {observations} |"
         )
 
     lines += [
