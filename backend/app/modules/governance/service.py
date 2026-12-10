@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,9 +101,12 @@ def _num(value: Any) -> float | None:
         return None
     text = str(value).strip().replace(",", "")
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    if not math.isfinite(number):
+        return None
+    return number
 
 
 def _issue(code: str, message: str, field: str | None = None) -> dict:

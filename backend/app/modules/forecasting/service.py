@@ -72,8 +72,11 @@ def create_forecast_run(store, actor: str, payload: dict) -> dict[str, Any]:
             f"target_code must be one of {sorted(TARGET_TO_DEFINITION)}"
         )
 
-    horizon = int(payload.get("horizon_months") or 6)
-    if horizon not in ALLOWED_HORIZONS:
+    raw_horizon = payload.get("horizon_months", 6)
+    if raw_horizon is None or isinstance(raw_horizon, bool) or not isinstance(raw_horizon, (int, float)):
+        raise ForecastError("horizon_months must be an integer between 1 and 24")
+    horizon = int(raw_horizon)
+    if horizon != raw_horizon or horizon not in ALLOWED_HORIZONS:
         raise ForecastError("horizon_months must be between 1 and 24")
 
     commodity_id = payload.get("commodity_id") or "MAIZE"
