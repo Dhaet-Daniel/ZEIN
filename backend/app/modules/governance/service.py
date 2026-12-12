@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -820,6 +821,11 @@ HANDLERS: dict[str, Callable] = {
 }
 
 
+# Serialises ingestion critical sections within a process (JSON store is in-process;
+# Postgres additionally enforces uniqueness via constraints).
+_INGESTION_LOCK = threading.RLock()
+
+
 # ---------------------------------------------------------------------------
 # Ingestion orchestration
 # ---------------------------------------------------------------------------
@@ -982,67 +988,31 @@ def ingest_csv(
         "content_hash": content_hash,
     }
     handler = HANDLERS[dataset["schema_type"]]
-    seen_keys = _existing_natural_keys(store)
+    with _INGESTION_LOCK:
+        seen_keys = _existing_natural_keys(store)
 
-    accepted: list[dict] = []
-    issues: list[dict] = []
-    rows_received = rows_accepted = rows_rejected = rows_duplicate = 0
-    observations_accepted = 0
-    warning_count = 0
-    validate_map_seconds = 0.0
-    duplicate_detection_seconds = 0.0
+        accepted: list[dict] = []
+        issues: list[dict] = []
+        rows_received = rows_accepted = rows_rejected = rows_duplicate = 0
+        observations_accepted = 0
+        warning_count = 0
+        validate_map_seconds = 0.0
+        duplicate_detection_seconds = 0.0
 
-    for row_number, (_, series) in enumerate(
-        frame.iterrows(), start=2
-    ):  # header is row 1
-        rows_received += 1
-        row = {
-            str(key): ("" if value is None else str(value))
-            for key, value in series.items()
-        }
-        stage_start = time.perf_counter()
-        observations, errors, warnings = handler(row, refs, ctx)
-        validate_map_seconds += time.perf_counter() - stage_start
+        for row_number, (_, series) in enumerate(
+            frame.iterrows(), start=2
+        ):  # header is row 1
+            rows_received += 1
+            row = {
+                str(key): ("" if value is None else str(value))
+                for key, value in series.items()
+            }
+            stage_start = time.perf_counter()
+            observations, errors, warnings = handler(row, refs, ctx)
+            validate_map_seconds += time.perf_counter() - stage_start
 
-        if errors:
-            rows_rejected += 1
-            issues.append(
-                {
-                    "id": new_id("qi"),
-                    "ingestion_job_id": job_id,
-                    "dataset_id": dataset_id,
-                    "dataset_version_id": version_id,
-                    "row_number": row_number,
-                    "severity": "error",
-                    "code": errors[0]["code"],
-                    "message": "; ".join(
-                        f"{e['code']}: {e['message']}" for e in errors
-                    ),
-                    "field": errors[0].get("field"),
-                    "status": "open",
-                    "raw_row": row,
-                    "created_at": utc_now(),
-                }
-            )
-            continue
-
-        stage_start = time.perf_counter()
-        new_observations = []
-        for observation in observations:
-            key = _natural_key(observation)
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            new_observations.append(observation)
-        duplicate_detection_seconds += time.perf_counter() - stage_start
-
-        if not new_observations:
-            rows_duplicate += 1
-            continue
-
-        if warnings:
-            for warning in warnings:
-                warning_count += 1
+            if errors:
+                rows_rejected += 1
                 issues.append(
                     {
                         "id": new_id("qi"),
@@ -1050,101 +1020,173 @@ def ingest_csv(
                         "dataset_id": dataset_id,
                         "dataset_version_id": version_id,
                         "row_number": row_number,
-                        "severity": "warning",
-                        "code": warning["code"],
-                        "message": warning["message"],
-                        "field": warning.get("field"),
+                        "severity": "error",
+                        "code": errors[0]["code"],
+                        "message": "; ".join(
+                            f"{e['code']}: {e['message']}" for e in errors
+                        ),
+                        "field": errors[0].get("field"),
                         "status": "open",
                         "raw_row": row,
                         "created_at": utc_now(),
                     }
                 )
-            for observation in new_observations:
-                observation["quality_status"] = "warning"
+                continue
 
-        rows_accepted += 1
-        observations_accepted += len(new_observations)
-        accepted.extend(new_observations)
+            stage_start = time.perf_counter()
+            new_observations = []
+            for observation in observations:
+                key = _natural_key(observation)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                new_observations.append(observation)
+            duplicate_detection_seconds += time.perf_counter() - stage_start
 
-    after_map = time.perf_counter()
-    store.bulk_insert("observations", accepted)
-    store.bulk_insert("quality_issues", issues)
+            if not new_observations:
+                rows_duplicate += 1
+                continue
 
-    error_count = sum(1 for issue in issues if issue["severity"] == "error")
-    if rows_rejected == 0:
-        final_status = "completed"
-    elif rows_accepted > 0 or rows_duplicate > 0:
-        final_status = "completed_with_issues"
-    else:
-        final_status = "failed"
+            if warnings:
+                for warning in warnings:
+                    warning_count += 1
+                    issues.append(
+                        {
+                            "id": new_id("qi"),
+                            "ingestion_job_id": job_id,
+                            "dataset_id": dataset_id,
+                            "dataset_version_id": version_id,
+                            "row_number": row_number,
+                            "severity": "warning",
+                            "code": warning["code"],
+                            "message": warning["message"],
+                            "field": warning.get("field"),
+                            "status": "open",
+                            "raw_row": row,
+                            "created_at": utc_now(),
+                        }
+                    )
+                for observation in new_observations:
+                    observation["quality_status"] = "warning"
 
-    completed_at = utc_now()
-    store.update(
-        "dataset_versions",
-        version_id,
-        {
-            "rows_accepted": rows_accepted,
-            "rows_rejected": rows_rejected,
-            "observations_accepted": observations_accepted,
-        },
-    )
-    job = store.update(
-        "ingestion_jobs",
-        job_id,
-        {
-            "status": final_status,
-            "rows_received": rows_received,
-            "rows_accepted": rows_accepted,
-            "rows_rejected": rows_rejected,
-            "rows_duplicate": rows_duplicate,
-            "observations_accepted": observations_accepted,
-            "warnings": warning_count,
-            "errors": error_count,
-            "completed_at": completed_at,
-            "error_summary": None
-            if error_count == 0
-            else f"{rows_rejected} row(s) quarantined",
-            "timings": {
-                "parse_seconds": round(after_read - started_perf, 4),
-                "schema_validation_seconds": round(
-                    after_schema_validation - after_read, 4
-                ),
-                "validation_mapping_seconds": round(validate_map_seconds, 4),
-                "duplicate_detection_seconds": round(duplicate_detection_seconds, 4),
-                "persistence_seconds": round(time.perf_counter() - after_map, 4),
-                "total_seconds": round(time.perf_counter() - started_perf, 4),
-                # Backward-compatible aggregate kept for existing report readers.
-                "read_seconds": round(after_read - started_perf, 4),
-                "validate_map_seconds": round(after_map - after_read, 4),
-                "commit_seconds": round(time.perf_counter() - after_map, 4),
-            },
-        },
-    )
-    store.update(
-        "datasets",
-        dataset_id,
-        {
-            "last_ingested_at": completed_at,
-            "last_ingestion_job_id": job_id,
-            "status": "active",
-        },
-    )
-    store.audit(
-        actor,
-        "ingestion.completed",
-        "ingestion_job",
-        job_id,
-        "success",
-        {
-            "dataset_id": dataset_id,
-            "rows_accepted": rows_accepted,
-            "rows_rejected": rows_rejected,
-            "rows_duplicate": rows_duplicate,
-            "observations_accepted": observations_accepted,
-            "status": final_status,
-        },
-    )
-    return job or {}
+            rows_accepted += 1
+            observations_accepted += len(new_observations)
+            accepted.extend(new_observations)
+
+        after_map = time.perf_counter()
+        try:
+            if accepted:
+                store.bulk_insert("observations", accepted)
+            if issues:
+                store.bulk_insert("quality_issues", issues)
+
+            error_count = sum(1 for issue in issues if issue["severity"] == "error")
+            if rows_rejected == 0:
+                final_status = "completed"
+            elif rows_accepted > 0 or rows_duplicate > 0:
+                final_status = "completed_with_issues"
+            else:
+                final_status = "failed"
+
+            completed_at = utc_now()
+            store.update(
+                "dataset_versions",
+                version_id,
+                {
+                    "rows_accepted": rows_accepted,
+                    "rows_rejected": rows_rejected,
+                    "observations_accepted": observations_accepted,
+                },
+            )
+            job = store.update(
+                "ingestion_jobs",
+                job_id,
+                {
+                    "status": final_status,
+                    "rows_received": rows_received,
+                    "rows_accepted": rows_accepted,
+                    "rows_rejected": rows_rejected,
+                    "rows_duplicate": rows_duplicate,
+                    "observations_accepted": observations_accepted,
+                    "warnings": warning_count,
+                    "errors": error_count,
+                    "completed_at": completed_at,
+                    "error_summary": None
+                    if error_count == 0
+                    else f"{rows_rejected} row(s) quarantined",
+                    "timings": {
+                        "parse_seconds": round(after_read - started_perf, 4),
+                        "schema_validation_seconds": round(
+                            after_schema_validation - after_read, 4
+                        ),
+                        "validation_mapping_seconds": round(validate_map_seconds, 4),
+                        "duplicate_detection_seconds": round(duplicate_detection_seconds, 4),
+                        "persistence_seconds": round(time.perf_counter() - after_map, 4),
+                        "total_seconds": round(time.perf_counter() - started_perf, 4),
+                        # Backward-compatible aggregate kept for existing report readers.
+                        "read_seconds": round(after_read - started_perf, 4),
+                        "validate_map_seconds": round(after_map - after_read, 4),
+                        "commit_seconds": round(time.perf_counter() - after_map, 4),
+                    },
+                },
+            )
+            store.update(
+                "datasets",
+                dataset_id,
+                {
+                    "last_ingested_at": completed_at,
+                    "last_ingestion_job_id": job_id,
+                    "status": "active",
+                },
+            )
+            store.audit(
+                actor,
+                "ingestion.completed",
+                "ingestion_job",
+                job_id,
+                "success",
+                {
+                    "dataset_id": dataset_id,
+                    "rows_accepted": rows_accepted,
+                    "rows_rejected": rows_rejected,
+                    "rows_duplicate": rows_duplicate,
+                    "observations_accepted": observations_accepted,
+                    "status": final_status,
+                },
+            )
+            return job or {}
+        except Exception as exc:
+            # Compensating rollback to avoid partial commits when persistence fails mid-way.
+            try:
+                store.delete_many("observations", [obs["id"] for obs in accepted])
+                store.delete_many("quality_issues", [issue["id"] for issue in issues])
+            except Exception:
+                pass
+            store.update(
+                "ingestion_jobs",
+                job_id,
+                {
+                    "status": "failed",
+                    "rows_received": rows_received,
+                    "rows_accepted": 0,
+                    "rows_rejected": rows_rejected,
+                    "rows_duplicate": rows_duplicate,
+                    "observations_accepted": 0,
+                    "warnings": warning_count,
+                    "errors": sum(1 for issue in issues if issue["severity"] == "error") + 1,
+                    "completed_at": utc_now(),
+                    "error_summary": f"Persistence failed: {exc}",
+                },
+            )
+            store.audit(
+                actor,
+                "ingestion.failed",
+                "ingestion_job",
+                job_id,
+                "failure",
+                {"dataset_id": dataset_id, "error": str(exc)},
+            )
+            raise
 
 
 # ---------------------------------------------------------------------------

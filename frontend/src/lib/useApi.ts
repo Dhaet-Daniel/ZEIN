@@ -2,30 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { useAuth } from "../context/AuthContext";
 
+type ApiState<T> = { data: T | null; loading: boolean; error: string | null };
+
 export function useApi<T = any>(path: string | null) {
   const { token } = useAuth();
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState<boolean>(Boolean(path));
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<ApiState<T>>({ data: null, loading: Boolean(path), error: null });
   const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     if (!path || !token) {
-      setLoading(false);
+      setState((s) => ({ ...s, loading: false }));
       return;
     }
     let active = true;
-    setLoading(true);
-    setError(null);
+    setState({ data: null, loading: true, error: null });
     api<T>(path, { token })
       .then((result) => {
-        if (active) setData(result);
+        if (active) setState({ data: result, loading: false, error: null });
       })
       .catch((err) => {
-        if (active) setError(err?.message || "Request failed");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (active) setState({ data: null, loading: false, error: err?.message || "Request failed" });
       });
     return () => {
       active = false;
@@ -33,5 +29,5 @@ export function useApi<T = any>(path: string | null) {
   }, [path, token, nonce]);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
-  return { data, loading, error, reload };
+  return { data: state.data, loading: state.loading, error: state.error, reload };
 }
